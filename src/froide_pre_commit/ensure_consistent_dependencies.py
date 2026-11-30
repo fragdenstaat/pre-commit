@@ -1,16 +1,25 @@
+#!/usr/bin/env python3
+import argparse
 import re
 import tomllib
 
 import yaml
 
 
-def main():
-    def python_to_js(python_package: str) -> str | None:
-        if python_package == "django-filingcabinet":
-            return "@okfde/filingcabinet"
+def python_to_js(python_package: str, replacements: dict[str, str]) -> str | None:
+    return replacements.get(python_package) or python_package.replace("-", "_")
 
-        if python_package.startswith("froide"):
-            return python_package.replace("-", "_")
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("packages", nargs="+")
+    parser.add_argument("--replace", action="append")
+
+    args = parser.parse_args()
+
+    replacements = dict([a.split(":", 1) for a in args.replace])
+    packages = set(args.packages)
+    checked = set()
 
     uv_commit_re = re.compile(r"#([0-9a-f]+)$")
     pnpm_commit_re = re.compile(r"tar\.gz\/([0-9a-f]+)")
@@ -28,11 +37,12 @@ def main():
         uv_lock = tomllib.load(uv_lock_fd)
 
         for python_module in uv_lock["package"]:
-            if "git" not in python_module["source"]:
+            python_module_name = python_module["name"]
+
+            if python_module_name not in packages:
                 continue
 
-            python_module_name = python_module["name"]
-            npm_package_name = python_to_js(python_module_name)
+            npm_package_name = python_to_js(python_module_name, replacements)
 
             if not npm_package_name:
                 continue
@@ -46,13 +56,16 @@ def main():
             npm_version = pnpm_commit_re.search(
                 npm_packages[npm_package_name]["version"]
             )
-            print("name", npm_packages[npm_package_name]["version"])
             assert npm_version
             npm_version = npm_version.group(1)
 
             assert npm_version == python_version, (
                 f"{python_module_name} versions differ in uv.lock and pnpm-lock.yaml ({python_version[:8]} vs. {npm_version[:8]}). Run `make dependencies` to fix this."
             )
+
+            checked.add(python_module_name)
+
+    assert checked == packages, "Some asserted packages do not exist."
 
 
 if __name__ == "__main__":
